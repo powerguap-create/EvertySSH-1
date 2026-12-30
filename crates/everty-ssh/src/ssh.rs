@@ -1,7 +1,8 @@
 use std::sync::Arc;
 use std::time::Duration;
-use async_trait::async_trait;
 use russh::client::{self, Handler};
+use russh::keys::agent::{client::AgentClient, AgentIdentity};
+use russh::keys::{load_secret_key, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use tokio::sync::mpsc;
 
 use crate::config::{AuthConfig, HostConfig};
@@ -23,13 +24,12 @@ fn format_ssh_error(addr: &str, raw: &str) -> String {
 
 pub struct SshClientHandler;
 
-#[async_trait]
 impl Handler for SshClientHandler {
     type Error = russh::Error;
 
     async fn check_server_key(
         &mut self,
-        _server_public_key: &russh_keys::key::PublicKey,
+        _server_public_key: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
         // Accept host key (in future: verify against ~/.ssh/known_hosts)
         Ok(true)
@@ -90,23 +90,34 @@ pub async fn connect_ssh(
                     session
                         .authenticate_password(&host.username, pwd)
                         .await
+                        .map(|result| result.success())
                         .map_err(|e| format!("Ошибка проверки пароля: {e}"))
                 } else {
                     Err("Требуется пароль, но он не указан в настройках сервера".into())
                 }
             }
             AuthConfig::Key { path, passphrase } => {
-                let key = russh_keys::load_secret_key(path, passphrase.as_deref())
+                let key = load_secret_key(path, passphrase.as_deref())
                     .map_err(|e| format!("Не удалось прочитать приватный ключ {}: {e}", path.display()))?;
+                let rsa_hash = session.best_supported_rsa_hash().await
+                    .map_err(|e| format!("Ошибка согласования алгоритма подписи RSA: {e}"))?
+                    .flatten();
 
                 session
-                    .authenticate_publickey(&host.username, Arc::new(key))
+                    .authenticate_publickey(
+                        &host.username,
+                        PrivateKeyWithHashAlg::new(Arc::new(key), rsa_hash),
+                    )
                     .await
+                    .map(|result| result.success())
                     .map_err(|e| format!("Ошибка проверки SSH ключа: {e}"))
             }
             AuthConfig::Agent => {
-                let mut agent = russh_keys::agent::client::AgentClient::connect_env()
-                    .await
+                #[cfg(windows)]
+                let agent = AgentClient::connect_named_pipe(r"\\.\pipe\openssh-ssh-agent").await;
+                #[cfg(unix)]
+                let agent = AgentClient::connect_env().await;
+                let mut agent = agent
                     .map_err(|e| format!("Не удалось подключиться к SSH Agent: {e}"))?;
 
                 let identities = agent
@@ -114,18 +125,23 @@ pub async fn connect_ssh(
                     .await
                     .map_err(|e| format!("Ошибка чтения ключей из SSH Agent: {e}"))?;
 
-                let mut authed = false;
-                for pubkey in identities {
-                    let (ret_agent, res) = session
-                        .authenticate_future(&host.username, pubkey, agent)
-                        .await;
-                    agent = ret_agent;
-                    if let Ok(true) = res {
-                        authed = true;
-                        break;
+                let rsa_hash = session.best_supported_rsa_hash().await
+                    .map_err(|e| format!("Ошибка согласования алгоритма подписи RSA: {e}"))?
+                    .flatten();
+                for identity in identities {
+                    let result = match identity {
+                        AgentIdentity::PublicKey { key, .. } => {
+                            session.authenticate_publickey_with(&host.username, key, rsa_hash, &mut agent).await
+                        }
+                        AgentIdentity::Certificate { certificate, .. } => {
+                            session.authenticate_certificate_with(&host.username, certificate, rsa_hash, &mut agent).await
+                        }
+                    };
+                    if result.is_ok_and(|auth| auth.success()) {
+                        return Ok(true);
                     }
                 }
-                Ok(authed)
+                Ok(false)
             }
         }
     };
@@ -231,33 +247,4 @@ pub async fn connect_ssh(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn test_connect_ssh_nonexistent_host() {
-        let host = HostConfig {
-            id: "test1".into(),
-            name: "test".into(),
-            hostname: "192.0.2.1".into(), // TEST-NET-1 (unroutable)
-            port: 22,
-            username: "root".into(),
-            auth: AuthConfig::Password { password: Some("123".into()) },
-            group: None,
-            tags: Vec::new(),
-            badge_color: None,
-            default_command: None,
-            env: std::collections::HashMap::new(),
-        };
-        let (tx, _rx) = mpsc::channel(10);
-        let res = connect_ssh(host, "sess1".into(), 80, 24, tx).await;
-        assert!(res.is_err());
-        println!("Result: {:?}", res.err());
-    }
-
-    #[tokio::test]
-    async fn test_agent_connect_on_windows() {
-        let res = russh_keys::agent::client::AgentClient::connect_env().await;
-        println!("Agent connect result on windows: {:?}", res.is_ok());
-    }
-}
+mod tests;

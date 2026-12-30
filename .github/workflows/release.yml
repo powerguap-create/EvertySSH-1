@@ -27,7 +27,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build EvertySSH Release
-        run: cargo build --release --bin everty-ssh
+        run: cargo build --locked --release --bin everty-ssh
 
       - name: Prepare Windows Package
         shell: pwsh

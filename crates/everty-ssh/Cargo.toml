@@ -8,7 +8,7 @@ description = "Fast, minimalist SSH client with session and command history"
 
 [dependencies]
 everty-ui = { path = "../everty-ui" }
-rusqlite = { version = "0.31", features = ["bundled"] }
+rusqlite = { version = "0.41.1", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
 toml = "0.8"
 chrono = { version = "0.4", features = ["serde"] }
@@ -17,14 +17,21 @@ softbuffer = "0.4"
 winit = "0.30"
 vte = "0.14"
 tokio = { version = "1", features = ["full"] }
-russh = "0.44"
-russh-keys = "0.44"
-async-trait = "0.1"
+russh = { version = "0.67.1", default-features = false, features = [
+    "ring", "flate2",
+    "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm",
+    "kex-dh", "kex-ecdh", "kex-mlkem", "kex-mlkem-nistp",
+    "key-ecdsa", "key-mldsa", "key-rsa", "key-encryption", "hash-sha1",
+] }
 uuid = { version = "1.8", features = ["v4", "serde"] }
 parking_lot = "0.12"
 crossbeam-channel = "0.5"
 image = { version = "0.25", default-features = false, features = ["png"] }
 arboard = "3"
-rfd = "0.15"
+rfd = "0.18"
 sha2 = "0.10"
 serde_json = "1.0"
+
+[dev-dependencies]
+rand = "0.10"
+tempfile = "3"

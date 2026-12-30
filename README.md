@@ -132,7 +132,7 @@ EvertyUI уже применяется в интерфейсных компон�
 ## 🚀 Сборка и запуск
 
 ### Требования
-* Rust 1.75+ (stable toolchain)
+* Rust stable (сборка Windows проверена на Rust 1.101.0)
 * Cargo
 
 ### Сборка релизной версии:
@@ -142,7 +142,7 @@ git clone https://github.com/vaalimusic/EvertySSH.git
 cd EvertySSH
 
 # Сборка оптимизированного бинарного файла
-cargo build --release -p everty-ssh
+cargo build --locked --release -p everty-ssh
 
 # Исполняемый файл появится в:
 # target/release/everty-ssh (или target/release/everty-ssh.exe на Windows)
